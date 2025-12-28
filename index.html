@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Dominó P2P - Mobile Ajustado</title>
+    <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+
+    <style>
+        :root {
+            --bg-color: #1b5e20;
+            --table-color: #2e7d32;
+            --piece-bg: #f5f5f5;
+            --piece-dot: #000;
+        }
+
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background-color: var(--bg-color);
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            color: white;
+            overflow: hidden;
+            user-select: none;
+            /* Previne zoom acidental no iOS ao tocar rápido */
+            touch-action: manipulation; 
+        }
+
+        .screen {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0,0,0,0.9);
+            z-index: 10;
+        }
+
+        .hidden { display: none !important; }
+
+        input, button {
+            padding: 12px 20px;
+            font-size: 1rem;
+            margin: 10px;
+            border-radius: 8px; /* Bordas mais suaves */
+            border: none;
+            outline: none;
+        }
+
+        button {
+            background-color: #ffca28;
+            color: #000;
+            cursor: pointer;
+            font-weight: bold;
+            transition: 0.2s;
+            box-shadow: 0 4px 0 #c79100;
+        }
+
+        button:active { transform: translateY(4px); box-shadow: none; }
+        
+        /* Game UI */
+        #game-container {
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            width: 100%;
+            background-color: var(--table-color);
+        }
+
+        #top-bar {
+            padding: 5px 15px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: rgba(0,0,0,0.3);
+            font-size: 0.9rem;
+            height: 50px;
+            flex-shrink: 0;
+        }
+
+        #sound-toggle {
+            background: none;
+            box-shadow: none;
+            color: white;
+            font-size: 1.5rem;
+            padding: 0;
+            margin: 0;
+        }
+
+        #game-board {
+            flex: 1;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: auto;
+            position: relative;
+            padding: 20px;
+            background-image: radial-gradient(#388e3c 1px, transparent 1px);
+            background-size: 20px 20px; /* Textura leve para noção de espaço */
+        }
+
+        #pieces-area {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            align-items: center;
+            gap: 2px;
+            /* Permite que o tabuleiro cresça bastante sem quebrar layout */
+            min-width: 100%; 
+            min-height: 100%;
+        }
+
+        /* --- PEÇAS (CSS Base) --- */
+        .domino {
+            width: 38px;
+            height: 76px;
+            background: var(--piece-bg);
+            border-radius: 4px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            box-shadow: 2px 2px 5px rgba(0,0,0,0.4);
+            cursor: pointer;
+            position: relative;
+            /* CRUCIAL: Impede que a peça seja esmagada */
+            flex-shrink: 0; 
+        }
+
+        .domino.horizontal {
+            width: 76px;
+            height: 38px;
+            flex-direction: row;
+        }
+
+        .half {
+            flex: 1;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-weight: bold;
+            font-size: 1.3rem;
+            color: var(--piece-dot);
+            border-bottom: 1px solid #ccc;
+            overflow: hidden; /* Garante que numero não vaze */
+        }
+        
+        .domino.horizontal .half {
+            border-bottom: none;
+            border-right: 1px solid #ccc;
+        }
+
+        /* --- HAND DO JOGADOR --- */
+        #player-hand {
+            height: 130px;
+            background: rgba(0,0,0,0.5);
+            border-top: 3px solid #ffca28;
+            display: flex;
+            align-items: center;
+            justify-content: flex-start; /* Alinha à esquerda para scroll natural */
+            gap: 10px;
+            padding: 10px 15px;
+            overflow-x: auto; /* Scroll horizontal obrigatório */
+            padding-bottom: 20px; /* Espaço extra para scroll bar não tapar peça */
+            flex-shrink: 0;
+        }
+
+        #controls {
+            position: absolute;
+            bottom: 150px;
+            right: 10px;
+            display: flex;
+            flex-direction: column; /* Botões empilhados no mobile economizam largura */
+            gap: 10px;
+            z-index: 5;
+        }
+        
+        #controls button {
+            margin: 0;
+            padding: 15px;
+            border-radius: 50%; /* Botões redondos flutuantes */
+            width: 60px;
+            height: 60px;
+            font-size: 0.8rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+        }
+
+        .toast {
+            position: absolute;
+            top: 40%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.9);
+            padding: 15px 25px;
+            border-radius: 20px;
+            text-align: center;
+            display: none;
+            z-index: 20;
+            border: 2px solid #ffca28;
+            font-size: 1.2rem;
+            width: 80%;
+        }
+
+        #lobby-players { list-style: none; padding: 0; text-align: left; width: 100%;}
+        #lobby-players li { margin: 8px 0; font-size: 1.1rem; border-bottom: 1px solid #555; padding-bottom: 5px; }
+
+        /* --- AJUSTES PARA MOBILE (A Mágica acontece aqui) --- */
+        @media (max-width: 600px) {
+            /* Diminuir um pouco as peças para caber mais */
+            .domino {
+                width: 32px;
+                height: 64px;
+            }
+            .domino.horizontal {
+                width: 64px;
+                height: 32px;
+            }
+            .half {
+                font-size: 1rem; /* Fonte menor para não cortar */
+            }
+            
+            /* Mesa com Zoom Out para ver o jogo todo melhor */
+            #pieces-area {
+                zoom: 0.85; 
+            }
+
+            /* Área da mão ajustada */
+            #player-hand {
+                height: 100px; /* Menor altura para sobrar tela */
+                gap: 8px;
+            }
+
+            /* Botões de controle menores */
+            #controls button {
+                width: 50px;
+                height: 50px;
+                font-size: 0.7rem;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <script>
+        const SoundFX = {
+            ctx: null,
+            enabled: true,
+            init: function() {
+                if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                if (this.ctx.state === 'suspended') this.ctx.resume();
+            },
+            toggle: function() { this.enabled = !this.enabled; return this.enabled; },
+            play: function(type) {
+                if (!this.enabled) return;
+                this.init();
+                const t = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+
+                if (type === 'click') {
+                    osc.type = 'square';
+                    osc.frequency.setValueAtTime(800, t);
+                    osc.frequency.exponentialRampToValueAtTime(100, t + 0.1);
+                    gain.gain.setValueAtTime(0.1, t);
+                    gain.gain.exponentialRampToValueAtTime(0.01, t + 0.1);
+                    osc.start(t); osc.stop(t + 0.1);
+                } else if (type === 'turn') {
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(500, t);
+                    osc.frequency.exponentialRampToValueAtTime(1000, t + 0.1);
+                    gain.gain.setValueAtTime(0.2, t);
+                    gain.gain.linearRampToValueAtTime(0, t + 0.8);
+                    osc.start(t); osc.stop(t + 0.8);
+                } else if (type === 'start') {
+                    this.playTone(300, 'triangle', 0.2, 0);
+                    this.playTone(400, 'triangle', 0.2, 0.1);
+                    this.playTone(600, 'triangle', 0.4, 0.2);
+                } else if (type === 'win') {
+                    this.playTone(523, 'square', 0.2, 0); 
+                    this.playTone(659, 'square', 0.2, 0.2); 
+                    this.playTone(784, 'square', 0.4, 0.4); 
+                    this.playTone(1046, 'square', 0.8, 0.6); 
+                } else if (type === 'error') {
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(150, t);
+                    osc.frequency.linearRampToValueAtTime(100, t + 0.2);
+                    gain.gain.setValueAtTime(0.2, t);
+                    gain.gain.linearRampToValueAtTime(0, t + 0.3);
+                    osc.start(t); osc.stop(t + 0.3);
+                }
+            },
+            playTone: function(freq, type, duration, delay) {
+                const t = this.ctx.currentTime + delay;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = type; osc.frequency.value = freq;
+                osc.connect(gain); gain.connect(this.ctx.destination);
+                gain.gain.setValueAtTime(0.1, t);
+                gain.gain.linearRampToValueAtTime(0, t + duration);
+                osc.start(t); osc.stop(t + duration);
+            }
+        };
+    </script>
+
+    <div id="start-screen" class="screen">
+        <h1 style="color:#ffca28; font-size:2.5rem; margin-bottom:0;">DOMINÓ P2P</h1>
+        <p style="margin-top:5px; color:#aaa;">Versão Mobile Otimizada</p>
+        <br>
+        <input type="text" id="username" placeholder="Seu Nome" maxlength="10">
+        <button onclick="createRoom()">Criar Sala</button>
+        <div id="join-status" style="margin-top:20px; color:#aaa; font-size: 0.9rem;"></div>
+    </div>
+
+    <div id="lobby-screen" class="screen hidden">
+        <h2 id="room-title">Sala de Espera</h2>
+        <div style="background:#fff; padding:10px; border-radius:5px; margin-bottom:20px; width: 80%; display:flex;">
+            <input type="text" id="share-link" readonly onclick="this.select()" style="width: 100%; border:none; outline:none; text-align:center;">
+        </div>
+        <button onclick="copyLink()" style="margin-top:-10px; font-size:0.8rem;">Copiar Link</button>
+        
+        <h3 style="border-bottom: 1px solid #ffca28; padding-bottom:5px; width:80%;">Jogadores:</h3>
+        <ul id="lobby-players" style="width:80%;"></ul>
+        
+        <div id="host-controls" class="hidden" style="margin-top:30px;">
+            <button onclick="startGame()" style="width:200px; padding:15px;">INICIAR JOGO ▶</button>
+        </div>
+        <div id="guest-msg" class="hidden">Aguardando Host...</div>
+    </div>
+
+    <div id="game-container" class="hidden">
+        <div id="top-bar">
+            <div>Monte: <b id="deck-count" style="color:#ffca28;">0</b></div>
+            <div id="turn-indicator">...</div>
+            <button id="sound-toggle" onclick="toggleSound()">🔊</button>
+        </div>
+
+        <div id="game-board">
+            <div id="pieces-area"></div>
+        </div>
+
+        <div id="controls">
+            <button id="btn-buy" onclick="requestBuy()" style="display:none; background-color:#2196F3; color:white;">
+                <span>+</span>
+            </button>
+            <button id="btn-pass" onclick="requestPass()" style="display:none; background-color:#F44336; color:white;">
+                Passar
+            </button>
+        </div>
+
+        <div id="player-hand"></div>
+    </div>
+
+    <div id="toast" class="toast"></div>
+
+    <script>
+        let peer = null, myConn = null, connections = [], myId = null, hostId = null;
+        let isHost = false, myName = "", lastTurnId = null;
+        
+        let gameState = {
+            players: [], deck: [], board: [], turnIndex: 0, started: false, ends: { left: null, right: null }
+        };
+
+        const urlParams = new URLSearchParams(window.location.search);
+        const roomCode = urlParams.get('room');
+
+        if (roomCode) {
+            document.getElementById('join-status').innerText = "Convite! Digite seu nome.";
+            document.querySelector('#start-screen button').innerText = "Entrar";
+            document.querySelector('#start-screen button').onclick = joinRoom;
+        }
+
+        function initPeer() {
+            return new Promise((resolve) => {
+                peer = new Peer(null, { debug: 1 });
+                peer.on('open', (id) => { myId = id; resolve(id); });
+                peer.on('error', (err) => { console.error(err); alert("Erro P2P: " + err.type); });
+            });
+        }
+
+        async function createRoom() {
+            myName = document.getElementById('username').value.trim();
+            if (!myName) return alert("Digite seu nome!");
+            SoundFX.init();
+            await initPeer();
+            isHost = true;
+            hostId = myId;
+            gameState.players.push({ id: myId, name: myName, hand: [] });
+            updateLobbyUI();
+            peer.on('connection', (conn) => {
+                conn.on('open', () => {
+                    if (gameState.started || gameState.players.length >= 4) {
+                        conn.send({ type: 'ERROR', msg: 'Sala cheia' }); setTimeout(() => conn.close(), 1000); return;
+                    }
+                    conn.on('data', (data) => handleDataFromGuest(conn, data));
+                });
+            });
+            showScreen('lobby-screen');
+            document.getElementById('host-controls').classList.remove('hidden');
+            setupShareLink(myId);
+        }
+
+        async function joinRoom() {
+            myName = document.getElementById('username').value.trim();
+            if (!myName) return alert("Digite seu nome!");
+            SoundFX.init();
+            await initPeer();
+            isHost = false;
+            hostId = roomCode;
+            myConn = peer.connect(hostId);
+            myConn.on('open', () => {
+                myConn.send({ type: 'JOIN', name: myName });
+                showScreen('lobby-screen');
+                document.getElementById('guest-msg').classList.remove('hidden');
+            });
+            myConn.on('data', (data) => handleDataFromHost(data));
+            myConn.on('close', () => { alert("Desconectado."); location.reload(); });
+        }
+
+        function handleDataFromGuest(conn, data) {
+            if (data.type === 'JOIN') {
+                gameState.players.push({ id: conn.peer, name: data.name, hand: [] });
+                connections.push(conn);
+                broadcastLobby();
+                SoundFX.play('turn');
+            } else if (data.type === 'PLAY_PIECE') processMove(data.playerId, data.piece, data.side);
+            else if (data.type === 'BUY') processBuy(data.playerId);
+            else if (data.type === 'PASS') processPass(data.playerId);
+        }
+
+        function broadcastLobby() {
+            const list = gameState.players.map(p => p.name);
+            updateLobbyUI(list);
+            connections.forEach(conn => conn.send({ type: 'LOBBY_UPDATE', players: list }));
+        }
+
+        function broadcastGameState() {
+            const pubState = {
+                board: gameState.board,
+                deckCount: gameState.deck.length,
+                turnPlayerId: gameState.players[gameState.turnIndex].id,
+                ends: gameState.ends
+            };
+            renderGame(pubState, gameState.players.find(p => p.id === myId).hand);
+            connections.forEach(conn => {
+                const hand = gameState.players.find(p => p.id === conn.peer).hand;
+                conn.send({ type: 'GAME_UPDATE', state: pubState, hand: hand });
+            });
+        }
+
+        function handleDataFromHost(data) {
+            if (data.type === 'LOBBY_UPDATE') updateLobbyUI(data.players);
+            else if (data.type === 'GAME_START') { showScreen('game-container'); SoundFX.play('start'); }
+            else if (data.type === 'GAME_UPDATE') renderGame(data.state, data.hand);
+            else if (data.type === 'ERROR') alert(data.msg);
+            else if (data.type === 'WINNER') { SoundFX.play('win'); showToast(`🏆 ${data.name} Venceu!`); }
+        }
+
+        function startGame() {
+            if (gameState.players.length < 2) return alert("Mínimo 2 jogadores!");
+            gameState.deck = [];
+            for(let i=0; i<=6; i++) for(let j=i; j<=6; j++) gameState.deck.push({a:i, b:j});
+            gameState.deck.sort(() => Math.random() - 0.5);
+            gameState.players.forEach(p => p.hand = gameState.deck.splice(0, 7));
+            gameState.started = true;
+            gameState.board = [];
+            gameState.turnIndex = 0;
+            gameState.ends = { left: null, right: null };
+            connections.forEach(c => c.send({ type: 'GAME_START' }));
+            showScreen('game-container');
+            broadcastGameState();
+            SoundFX.play('start');
+        }
+
+        function processMove(pid, piece, side) {
+            const pIndex = gameState.players.findIndex(p => p.id === pid);
+            if (gameState.players[gameState.turnIndex].id !== pid) return;
+            
+            SoundFX.play('click');
+            let played = { ...piece };
+            if (gameState.board.length === 0) {
+                gameState.board.push(played);
+                gameState.ends = { left: played.a, right: played.b };
+            } else {
+                if (side === 'left') {
+                    if (played.a === gameState.ends.left) played = { a: played.b, b: played.a };
+                    gameState.board.unshift(played);
+                    gameState.ends.left = played.a;
+                } else {
+                    if (played.b === gameState.ends.right) played = { a: played.b, b: played.a };
+                    gameState.board.push(played);
+                    gameState.ends.right = played.b;
+                }
+            }
+            gameState.players[pIndex].hand = gameState.players[pIndex].hand.filter(p => !(p.a === piece.a && p.b === piece.b));
+            if (gameState.players[pIndex].hand.length === 0) {
+                broadcastGameState();
+                announceWinner(gameState.players[pIndex].name);
+                return;
+            }
+            gameState.turnIndex = (gameState.turnIndex + 1) % gameState.players.length;
+            broadcastGameState();
+        }
+
+        function processBuy(pid) {
+            if (gameState.deck.length === 0) return;
+            const idx = gameState.players.findIndex(p => p.id === pid);
+            gameState.players[idx].hand.push(gameState.deck.pop());
+            broadcastGameState();
+        }
+        function processPass(pid) {
+            gameState.turnIndex = (gameState.turnIndex + 1) % gameState.players.length;
+            broadcastGameState();
+        }
+        function announceWinner(name) {
+            connections.forEach(c => c.send({ type: 'WINNER', name: name }));
+            SoundFX.play('win');
+            showToast(`🏆 ${name} VENCEU!`);
+            setTimeout(() => location.reload(), 6000);
+        }
+
+        function renderGame(state, myHand) {
+            document.getElementById('deck-count').innerText = state.deckCount;
+            const currPlayer = gameState.players.find(p => p.id === state.turnPlayerId);
+            const isTurn = state.turnPlayerId === myId;
+            
+            if (lastTurnId !== state.turnPlayerId) {
+                lastTurnId = state.turnPlayerId;
+                if (isTurn && gameState.started) SoundFX.play('turn');
+            }
+
+            const ind = document.getElementById('turn-indicator');
+            ind.innerText = isTurn ? "SUA VEZ!" : `Vez de: ${currPlayer ? currPlayer.name.split(' ')[0] : '...'}`;
+            ind.style.color = isTurn ? '#ffeb3b' : '#fff';
+            ind.style.fontWeight = isTurn ? 'bold' : 'normal';
+
+            const btnBuy = document.getElementById('btn-buy');
+            const btnPass = document.getElementById('btn-pass');
+            if (isTurn) {
+                btnPass.style.display = 'flex';
+                btnBuy.style.display = (state.deckCount > 0 && gameState.players.length < 4) ? 'flex' : 'none';
+            } else {
+                btnBuy.style.display = 'none';
+                btnPass.style.display = 'none';
+            }
+
+            const boardEl = document.getElementById('pieces-area');
+            boardEl.innerHTML = '';
+            state.board.forEach(p => {
+                const div = createPiece(p);
+                if (p.a !== p.b) div.classList.add('horizontal');
+                boardEl.appendChild(div);
+            });
+            // Auto-scroll horizontal do tabuleiro
+            const container = document.getElementById('game-board');
+            if (isTurn) setTimeout(() => container.scrollLeft = container.scrollWidth, 100);
+
+            const handEl = document.getElementById('player-hand');
+            handEl.innerHTML = '';
+            myHand.forEach(p => {
+                const div = createPiece(p);
+                if (isTurn) div.onclick = () => tryPlay(p, state);
+                else div.style.opacity = '0.5';
+                handEl.appendChild(div);
+            });
+        }
+
+        function createPiece(p) {
+            const div = document.createElement('div');
+            div.className = 'domino';
+            div.innerHTML = `<div class="half">${p.a}</div><div class="half">${p.b}</div>`;
+            return div;
+        }
+
+        function tryPlay(piece, state) {
+            let side = null;
+            if (state.board.length === 0) side = 'start';
+            else if (piece.a === state.ends.left || piece.b === state.ends.left) side = 'left';
+            else if (piece.a === state.ends.right || piece.b === state.ends.right) side = 'right';
+
+            if (!side) { SoundFX.play('error'); showToast("Não encaixa!"); return; }
+            if (isHost) processMove(myId, piece, side);
+            else myConn.send({ type: 'PLAY_PIECE', playerId: myId, piece: piece, side: side });
+        }
+
+        function requestBuy() { isHost ? processBuy(myId) : myConn.send({ type: 'BUY', playerId: myId }); }
+        function requestPass() { isHost ? processPass(myId) : myConn.send({ type: 'PASS', playerId: myId }); }
+
+        function toggleSound() { const s = SoundFX.toggle(); document.getElementById('sound-toggle').innerText = s ? "🔊" : "🔇"; }
+        function updateLobbyUI(list) {
+            const ul = document.getElementById('lobby-players'); ul.innerHTML = '';
+            (list || gameState.players.map(p => p.name)).forEach(n => {
+                const li = document.createElement('li'); li.innerText = (n === myName ? "👤 " : "🙂 ") + n; ul.appendChild(li);
+            });
+        }
+        function setupShareLink(id) { document.getElementById('share-link').value = window.location.origin + window.location.pathname + '?room=' + id; }
+        function copyLink() {
+            const el = document.getElementById('share-link'); el.select();
+            document.execCommand('copy'); showToast("Link Copiado!");
+        }
+        function showScreen(id) {
+            document.querySelectorAll('.screen, #game-container').forEach(e => e.classList.add('hidden'));
+            document.getElementById(id).classList.remove('hidden');
+        }
+        function showToast(msg) {
+            const t = document.getElementById('toast'); t.innerText = msg; t.style.display = 'block';
+            setTimeout(() => t.style.display = 'none', 3000);
+        }
+    </script>
+</body>
+</html>
